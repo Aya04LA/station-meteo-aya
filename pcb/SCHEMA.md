@@ -55,9 +55,11 @@ Seules des entrées **ADC1** sont utilisées : l'ADC2 ne fonctionne pas quand le
 | J1 | 2 : VIN, GND | 2 fils | alimentation 5 V |
 | J2 | 4 : 3V3, GND, SDA, SCL | câble 4 fils | BMP280 dans l'abri |
 | J3 | 3 : 3V3, DATA, GND | câble 3 fils | DHT22 / DHT11 dans l'abri |
-| J4 | 4 : VCC, GND, AO, DO | câble 4 fils | module LM393 (posé sur le support de pluie 07) |
+| J4 | 4 : VCC, GND, AO, DO | 4 fils Dupont | module LM393, **dans le boîtier** (la plaque FC-37 lui est reliée par la paire marron du câble Ethernet) |
 | J5 | 2 : LDR, LDR | 2 fils | LDR dans le chapeau (01) ; R2 reste sur le PCB |
 | J6 | 2 : VBAT, GND | 2 fils | batterie (mesure de tension) |
+
+Câble vers l'abri : **un seul câble Ethernet de 8 fils**. Code couleur et jonctions : [GUIDE_MONTAGE.md](../GUIDE_MONTAGE.md#câblage). Avec ce câble, le 3V3 et le GND arrivent par J2 seulement, et J3.1, J3.3 et J5.1 restent vides.
 
 ## 3. Nomenclature (BOM)
 
