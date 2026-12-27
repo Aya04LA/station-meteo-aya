@@ -1,0 +1,15 @@
+# ACL Mosquitto : a activer apres les premiers essais (bash securiser.sh)
+# ESP32 : ecrit uniquement sous le prefixe de la station, lit sa config
+user meteo01
+topic write ismagi/ci3ia/kaoutar-aya/station/#
+topic read ismagi/ci3ia/kaoutar-aya/station/config
+
+# Scripts Python du Raspberry Pi 5 : lisent tout, publient la config et les previsions
+user serveur
+topic read ismagi/ci3ia/kaoutar-aya/station/#
+topic write ismagi/ci3ia/kaoutar-aya/station/config
+topic write ismagi/ci3ia/kaoutar-aya/station/prevision/#
+
+# Supervision depuis le PC (MQTTX) : lecture seule
+user superviseur
+topic read ismagi/ci3ia/kaoutar-aya/station/#

@@ -1,0 +1,21 @@
+# Secrets : ne jamais publier
+secrets.h
+.env
+*.key
+*.pem
+# Python
+__pycache__/
+.venv/
+*.pyc
+.ipynb_checkpoints/
+# Donnees locales et modeles lourds
+*.db
+*.sqlite
+data/brut/
+*.h5
+# PlatformIO / KiCad
+.pio/
+*-backups/
+fp-info-cache
+# Lien vers la page de Kaoutar cree sur le Pi par installer_services.sh
+dashboard/pages/previsions_ia.py
