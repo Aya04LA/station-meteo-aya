@@ -2,7 +2,9 @@
 
 Carte porteuse **60 × 80 mm** pour l'ESP32 DevKit V1 (30 broches), montée dans le boîtier imprimé (pièce 08). Le brochage suit `CONTRAT_INTERFACE.md` §5.
 
-> Ce document donne le schéma complet et les règles de routage. **Le dessin du PCB lui-même est à faire dans KiCad ou EasyEDA** (tâche B1). Si la commande n'est pas possible à J3, la même carte se câble sur une **plaque à pastilles** de 60 × 80 mm (voir la fin du document).
+> **Le PCB est routé** et prêt à commander : fichiers Gerber dans [`fabrication/`](fabrication/), projet KiCad 8 dans [`kicad/`](kicad/), images dans [`apercus/`](apercus/). Voir le §4 pour la commande. Si la commande n'est pas possible à J3, la même carte se câble sur une **plaque à pastilles** de 60 × 80 mm (voir la fin du document).
+
+![PCB routé, face avant et face arrière](apercus/pcb_route_faces.png)
 
 ## 1. Schéma électrique (liste des connexions)
 
@@ -48,7 +50,7 @@ GPIO26 ──[R5 220 Ω]── LED (anode) ; LED (cathode) ── GND
 
 Seules des entrées **ADC1** sont utilisées : l'ADC2 ne fonctionne pas quand le Wi-Fi est actif. GPIO 34 et 35 sont des entrées seules : il ne faut pas y mettre de résistance de tirage interne.
 
-## 2. Connecteurs (JST-XH 2,54 mm, tous sur le bord bas, côté presse-étoupes)
+## 2. Connecteurs (JST-XH 2,5 mm)
 
 | Repère | Broches | Câble | Vers |
 |---|---|---|---|
@@ -58,6 +60,8 @@ Seules des entrées **ADC1** sont utilisées : l'ADC2 ne fonctionne pas quand le
 | J4 | 4 : VCC, GND, AO, DO | 4 fils Dupont | module LM393, **dans le boîtier** (la plaque FC-37 lui est reliée par la paire marron du câble Ethernet) |
 | J5 | 2 : LDR, LDR | 2 fils | LDR dans le chapeau (01) ; R2 reste sur le PCB |
 | J6 | 2 : VBAT, GND | 2 fils | batterie (mesure de tension) |
+
+Sur le PCB, **J4, J5, J2 et J3** sont sur le bord bas, dans cet ordre de gauche à droite, face aux presse-étoupes. **J6 et J1** sont sur une 2ᵉ rangée juste au-dessus : leurs câbles (batterie, module de charge) restent dans le boîtier. **J2 et J6 sont tournés de 180°** pour éviter des croisements de pistes : leur broche 1 (pastille carrée, point blanc) est **à droite**. La numérotation des broches ne change pas, et la sérigraphie donne le nom de chaque broche.
 
 Câble vers l'abri : **un seul câble Ethernet de 8 fils**. Code couleur et jonctions : [GUIDE_MONTAGE.md](../GUIDE_MONTAGE.md#câblage). Avec ce câble, le 3V3 et le GND arrivent par J2 seulement, et J3.1, J3.3 et J5.1 restent vides.
 
@@ -79,17 +83,40 @@ Câble vers l'abri : **un seul câble Ethernet de 8 fils**. Code couleur et jonc
 | — | Barrette femelle 1 × 15 | 2 | support de l'ESP32 |
 | — | Entretoises M3 × 10 mm + vis M3 | 4 | fixation dans le boîtier |
 
-## 4. Règles de routage
+## 4. Routage, vérification et commande
 
-- Contour **60 × 80 mm**, coins arrondis R3. **4 trous Ø3,2 mm** à 3,5 mm des bords, entraxe **53 × 73 mm**.
-- 2 couches, cuivre 35 µm. Pistes signal **0,4 mm**, alimentation 3V3/VIN **0,8 mm**. Isolement 0,3 mm.
-- **Plan de masse** en face inférieure, relié à GND par plusieurs vias.
-- L'antenne de l'ESP32 (le bout de la carte, côté opposé à l'USB) **dépasse du bord haut ou se trouve au-dessus d'une zone sans cuivre** : pas de plan de masse sous l'antenne.
-- Connecteurs J1 à J6 alignés sur le **bord bas** (vers les presse-étoupes du boîtier). Le port USB de l'ESP32 reste accessible.
-- Hauteur maximale **25 mm** au-dessus du PCB (ESP32 sur barrettes ≈ 20 mm).
-- R3/R4/C1 près de GPIO 33 ; R2 près de GPIO 34 ; pistes analogiques courtes et éloignées de l'antenne.
-- Sérigraphie : nom de chaque connecteur et de chaque broche, « Station météo ISMAGI v1 ».
-- Contrôle DRC, puis export Gerber + fichier de perçage, et commande (JLCPCB, PCBWay ou fablab) **au plus tard à J3**.
+### Règles appliquées
+- Contour **60 × 80 mm**, coins arrondis R3. **4 trous Ø3,2 mm** à 3,5 mm des bords, entraxe **53 × 73 mm**. Pas de cuivre dans un rayon de 3 mm autour des trous (tête de vis).
+- 2 couches, cuivre 35 µm, épaisseur 1,6 mm. Pistes signal **0,4 mm**, VIN et 3V3 **0,8 mm**, VBAT 0,5 mm. Isolement **0,3 mm** minimum.
+- Toutes les pistes sont **en face avant**, sauf deux petits passages en face arrière : PLUIE_AO (avec 1 via de 0,4 mm) et la liaison 3V3 vers R1.
+- **Plan de masse GND** sur toute la face arrière. Chaque pastille GND (ESP32, connecteurs, R2, R4, C1, C2, D1, BZ1) y est reliée par 4 rayons (thermique), ce qui facilite la soudure.
+- **Pas de cuivre sous l'antenne** de l'ESP32 (bande de 6 mm en haut de la carte, sur les 2 faces).
+- Rien d'autre que des pistes sous le module ESP32. Le port USB reste accessible par le bas du module.
+- Hauteur maximale **22 mm** (ESP32 sur barrettes). Le reste est sous 11 mm.
+- Sérigraphie : repère de chaque composant, nom de chaque broche sous les connecteurs, « STATION METEO ISMAGI ».
+
+### Vérification faite (DRC)
+Le script `generateur/geo.py` contrôle la carte avant de produire les fichiers :
+- isolement entre nets différents : **0,40 mm** au plus serré (règle 0,3 mm) ;
+- distance au bord, aux trous de vis et à la zone d'antenne ;
+- **continuité de chaque net** (les 15 nets sont d'un seul tenant, plan GND d'un seul morceau) et aucun bout de piste isolé ;
+- pas de boîtiers qui se chevauchent, rien sous une tête de vis ou sous l'ESP32.
+
+Résultat : **aucune erreur**. Les Gerber ont aussi été relus par un autre outil (gerbonara) et le fichier KiCad par kiutils.
+
+### Avant de commander : 1 mesure à faire
+Mesurez au pied à coulisse l'**écart entre les 2 rangées de broches** de votre ESP32 (d'axe en axe). Le PCB est fait pour **25,4 mm**. Si votre carte fait 22,86 mm, il faut décaler la rangée droite (`XR` dans `generateur/carte.py`), relancer les scripts et refaire la vérification.
+
+### Commander (JLCPCB, PCBWay…)
+1. Envoyez **`fabrication/station_meteo_gerbers.zip`** tel quel sur le site du fabricant.
+2. Options : 2 couches, 60 × 80 mm (détecté), épaisseur 1,6 mm, vernis vert, sérigraphie blanche, cuivre 1 oz, **sans assemblage**. 5 cartes est le minimum habituel.
+3. Vérifiez dans l'aperçu du site que la carte ressemble à [`apercus/pcb_route_faces.png`](apercus/pcb_route_faces.png), puis commandez **au plus tard à J3**.
+
+### Modifier la carte
+- **Dans KiCad 8** : ouvrez `kicad/station_meteo.kicad_pcb`, appuyez sur **B** pour remplir le plan de masse, puis lancez l'Inspecteur → DRC. Les empreintes portent les noms des bibliothèques KiCad standard.
+- **Ou par script** : modifiez `generateur/carte.py`, puis lancez dans `generateur/` : `python geo.py` (vérification), `python fab.py ..` (Gerber et zip), `python kicad.py ..` (KiCad) et `python rendu.py ../apercus` (images). Il faut `pip install shapely matplotlib numpy manifold3d`.
+
+![PCB routé et équipé, en 3D](apercus/pcb_route_3d.png)
 
 ## 5. Variante plaque à pastilles (si le PCB n'arrive pas à temps)
 

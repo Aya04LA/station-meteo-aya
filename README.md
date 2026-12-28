@@ -22,7 +22,7 @@ Fichiers communs, identiques dans les deux dépôts :
 
 | Dossier | Contenu |
 |---|---|
-| `pcb/` | Projet KiCad/EasyEDA, Gerber, photos des tests |
+| `pcb/` | PCB routé : Gerber à commander, projet KiCad 8, images, scripts de génération |
 | `serveur/` | `installer_rpi5.sh`, Mosquitto (config, ACL), `collecte_edge.py` (MQTT → CSV), client Open-Meteo avec cache |
 | `donnees/` | Nettoyage, alignement mesures/API, tendance de pression |
 | `ia-classification/` | Classification pluie/non (Δp) + correction de biais API→local (scikit-learn, modèles `.pkl`) |
@@ -43,7 +43,7 @@ PCB **60 × 80 mm**, 4 trous **Ø3,2 à entraxe 53 × 73 mm**, composants ≤ 25
 
 | Partie | État |
 |---|---|
-| PCB | 📐 schéma, nomenclature et règles de routage dans [pcb/SCHEMA.md](pcb/SCHEMA.md) ; dessin KiCad ou EasyEDA à faire |
+| PCB | ✅ routé et vérifié (DRC sans erreur) : Gerber dans [pcb/fabrication/](pcb/fabrication/), KiCad dans [pcb/kicad/](pcb/kicad/) ; à commander à J3 |
 | Installation du Pi 5 + services systemd | ✅ scripts écrits (`installer_rpi5.sh`, `installer_services.sh`, `securiser.sh`) ; à lancer sur le Pi |
 | Collecte MQTT → CSV | ✅ testée : 1 717 messages simulés, 5 types de messages invalides rejetés |
 | Client Open-Meteo | ✅ testé avec l'API réelle (2 modèles, cache de 15 min respecté) |
