@@ -19,3 +19,9 @@ data/brut/
 fp-info-cache
 # Lien vers la page de Kaoutar cree sur le Pi par installer_services.sh
 dashboard/pages/previsions_ia.py
+
+# Demonstration, resultats copies du Pi, modeles entraines
+demo/donnees_demo/
+resultats/
+*.pkl
+.pytest_cache/

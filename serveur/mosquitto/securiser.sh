@@ -5,9 +5,10 @@
 #  - un utilisateur par role (ESP32, scripts du Pi, supervision MQTTX)
 #  - droits limites par l'ACL (acl.example)
 # Les mots de passe sont demandes au clavier : ils ne sont jamais ecrits dans Git.
-# Lancer sur le Pi depuis serveur/mosquitto : bash securiser.sh
+# Lancer sur le Pi : bash securiser.sh
 # ==================================================
 set -e
+cd "$(dirname "$0")"
 sudo cp acl.example /etc/mosquitto/acl
 for utilisateur in meteo01 serveur superviseur; do
   echo "Mot de passe pour l'utilisateur MQTT '$utilisateur' :"

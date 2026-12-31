@@ -42,12 +42,14 @@ DOSSIER_SAUVEGARDES = DOSSIER / "sauvegardes"
 CSV_MESURES = Path(valeur("CSV_MESURES", str(DOSSIER_DONNEES / "mesures.csv")))
 CSV_API = DOSSIER_DONNEES / "api_open_meteo.csv"
 CACHE_API = DOSSIER_DONNEES / "cache_open_meteo.json"
+ESSAI_API = DOSSIER_DONNEES / "essai_open_meteo.json"
 CSV_HISTORIQUE = DOSSIER_DONNEES / "historique_open_meteo.csv"
 CSV_HORAIRES = DOSSIER_DONNEES / "donnees_horaires.csv"
 CSV_PREVISIONS = DOSSIER_DONNEES / "previsions.csv"           # ecrit par Kaoutar
 CSV_PREVISIONS_PLUIE = DOSSIER_DONNEES / "previsions_pluie.csv"
 MODELE_PLUIE = DOSSIER_MODELES / "modele_pluie.pkl"
 MODELE_BIAIS = DOSSIER_MODELES / "modele_biais.pkl"
+MARQUE_DEMO = DOSSIER / "DEMO"                 # fichier cree par demo/ : donnees simulees
 METRIQUES_PLUIE = DOSSIER_MODELES / "metriques_pluie.json"
 METRIQUES_BIAIS = DOSSIER_MODELES / "metriques_biais.json"
 
@@ -57,6 +59,7 @@ MQTT_PORT = int(valeur("MQTT_PORT", "1883"))
 MQTT_USER = valeur("MQTT_USER", "")
 MQTT_PASSWORD = valeur("MQTT_PASSWORD", "")
 PREFIXE = valeur("MQTT_PREFIXE", "ismagi/ci3ia/kaoutar-aya/station")
+STATION_ID = valeur("STATION_ID", "meteo-01")             # CONTRAT_INTERFACE.md section 1
 TOPIC_MESURES = PREFIXE + "/mesures"
 TOPIC_ETAT = PREFIXE + "/etat"
 TOPIC_ALERTE = PREFIXE + "/alerte/pluie"
@@ -75,6 +78,12 @@ ENTETE_MESURES = ["Date_Heure", "seq", "Temperature", "Humidite", "Pression", "T
                   "Luminosite", "Pluie_brut", "Pluie", "Batterie", "RSSI"]
 
 
+# Codes de refus MQTT qui demandent une correction humaine (protocole, identifiant, mot de passe, droits)
+REFUS_MQTT = {1: "version du protocole refusee", 2: "identifiant client refuse",
+              4: "nom d'utilisateur ou mot de passe faux", 5: "acces refuse (MQTT_USER / MQTT_PASSWORD dans .env)"}
+CODE_REFUS = 78        # code de sortie : systemd ne relance pas, le service apparait dans "systemctl --failed"
+
+
 def creer_dossiers():
     for d in (DOSSIER_DONNEES, DOSSIER_MODELES, DOSSIER_SAUVEGARDES):
         d.mkdir(parents=True, exist_ok=True)
@@ -91,3 +100,20 @@ def creer_client_mqtt(identifiant):
     if MQTT_USER:
         client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
     return client
+
+
+def refus_definitif(client, rc):
+    """A appeler dans on_connect quand rc != 0 : arrete la boucle si reessayer ne sert a rien."""
+    print(f"Connexion MQTT refusee ({rc}) : {REFUS_MQTT.get(rc, 'broker indisponible, nouvel essai')}")
+    if rc in REFUS_MQTT:
+        client.refus_mqtt = rc
+        client.disconnect()
+
+
+def boucle_mqtt(client):
+    """loop_forever, puis sortie avec CODE_REFUS si le broker a refuse la connexion."""
+    client.refus_mqtt = None
+    client.connect(MQTT_HOST, MQTT_PORT, 60)
+    client.loop_forever()
+    if client.refus_mqtt:
+        raise SystemExit(CODE_REFUS)

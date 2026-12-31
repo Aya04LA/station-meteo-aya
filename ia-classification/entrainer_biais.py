@@ -21,14 +21,16 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import Ridge
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "serveur"))
 import parametres as P  # noqa: E402
 
-VERSION = "v1"
+VERSION = "v2"
 MIN_HEURES = 72
 COLONNES = ["heure_sin", "heure_cos", "API_Temperature", "API_Humidite",
             "API_Vent", "API_Nuages", "API_Rayonnement"]
@@ -54,6 +56,8 @@ def entrainer():
     if not P.CSV_HORAIRES.exists():
         raise SystemExit("Lancer d'abord donnees/nettoyage.py")
     df = pd.read_csv(P.CSV_HORAIRES, index_col="Date_Heure", parse_dates=True)
+    if "API_Temperature" not in df:
+        raise SystemExit("Pas encore de donnees Open-Meteo alignees : verifier meteo-openmeteo, puis nettoyage.py")
     X = caracteristiques(df)
     ecart = df["Temperature"] - df["API_Temperature"]
     ok = X.notna().all(axis=1) & ecart.notna()
@@ -62,32 +66,39 @@ def entrainer():
         raise SystemExit(f"Seulement {len(X)} heures alignees mesures/API : il en faut "
                          f"{MIN_HEURES} (3 jours de collecte). Relancer plus tard.")
 
-    # Decoupage chronologique 70 / 30
+    # Decoupage chronologique : 70 % pour apprendre et choisir, 30 % (la fin) seulement pour mesurer.
+    # Choisir le modele sur le test donnerait un gain trop optimiste.
     i = int(0.7 * len(X))
     Xa, Xt, ya, yt = X.iloc[:i], X.iloc[i:], ecart.iloc[:i], ecart.iloc[i:]
     reel_t = api.iloc[i:] + yt
-    normaliseur = StandardScaler().fit(Xa)
-    Xa_n, Xt_n = normaliseur.transform(Xa), normaliseur.transform(Xt)
 
-    resultats = {
-        "api_brute": mae(reel_t, api.iloc[i:]),
-        "ecart_moyen_constant": mae(reel_t, api.iloc[i:] + ya.mean()),
-    }
+    # Ne rien corriger et ajouter un ecart constant sont aussi des candidats : si la station n'a pas
+    # de biais, la meilleure correction est de ne pas en faire.
     candidats = {
+        "api_brute": DummyRegressor(strategy="constant", constant=0.0),
+        "ecart_moyen_constant": DummyRegressor(strategy="mean"),
         "ridge": Ridge(alpha=1.0),
         "gradient_boost": GradientBoostingRegressor(n_estimators=150, max_depth=3,
                                                     learning_rate=0.05, random_state=42),
     }
+    validation, resultats = {}, {}
     for nom, modele in candidats.items():
-        modele.fit(Xa_n, ya)
-        resultats[nom] = mae(reel_t, api.iloc[i:] + modele.predict(Xt_n))
+        erreurs = []
+        for i_app, i_val in TimeSeriesSplit(n_splits=4).split(Xa):
+            n = StandardScaler().fit(Xa.iloc[i_app])
+            predit = modele.fit(n.transform(Xa.iloc[i_app]), ya.iloc[i_app]).predict(n.transform(Xa.iloc[i_val]))
+            erreurs.append(np.abs(ya.iloc[i_val].to_numpy() - predit))
+        validation[nom] = round(float(np.concatenate(erreurs).mean()), 3)
+        n = StandardScaler().fit(Xa)
+        resultats[nom] = mae(reel_t, api.iloc[i:] + modele.fit(n.transform(Xa), ya).predict(n.transform(Xt)))
 
     print(f"\n===== MAE de la temperature sur le test ({len(Xt)} heures) =====")
+    print(f"{'':<22}{'validation':>11}{'test':>8}")
     for nom, v in resultats.items():
-        print(f"{nom:<22}{v:>7.3f} degC")
-    meilleur = min(candidats, key=lambda n: resultats[n])
-    gain = round(100 * (1 - resultats[meilleur] / resultats["api_brute"]), 1)
-    print(f"Modele retenu : {meilleur} (gain de {gain} % par rapport a l'API brute)")
+        print(f"{nom:<22}{validation[nom]:>11.3f}{v:>8.3f} degC")
+    meilleur = min(candidats, key=lambda n: validation[n])
+    gain = round(100 * (1 - resultats[meilleur] / resultats["api_brute"]), 1) if resultats["api_brute"] else 0.0
+    print(f"Modele retenu (sur la validation) : {meilleur}, gain de {gain} % sur le test par rapport a l'API brute")
 
     # Le modele final est reentraine sur toutes les heures disponibles
     normaliseur = StandardScaler().fit(X)
@@ -98,7 +109,7 @@ def entrainer():
         "date_entrainement": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "heures": len(X), "heures_test": len(Xt),
         "ecart_moyen_degC": round(float(ecart.mean()), 2),
-        "mae_test_degC": resultats, "gain_vs_api_pct": gain,
+        "mae_validation_degC": validation, "mae_test_degC": resultats, "gain_vs_api_pct": gain,
     }
     paquet = {"version": VERSION, "nom": meilleur, "modele": modele,
               "normaliseur": normaliseur, "colonnes": COLONNES,

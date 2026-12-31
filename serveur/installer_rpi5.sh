@@ -12,7 +12,12 @@ sudo apt install -y python3-paho-mqtt python3-numpy python3-pandas python3-sklea
                     python3-matplotlib python3-requests python3-venv
 
 # Écoute sur le réseau local (essais en TP ; voir mosquitto/acl.example pour la suite)
-echo -e "listener 1883 0.0.0.0\nallow_anonymous true" | sudo tee /etc/mosquitto/conf.d/local.conf
+# Si securiser.sh a deja ete lance, on ne rouvre pas le broker aux connexions anonymes.
+if sudo grep -qs password_file /etc/mosquitto/conf.d/local.conf; then
+  echo "Mosquitto est deja securise : configuration gardee"
+else
+  printf 'listener 1883 0.0.0.0\nallow_anonymous true\n' | sudo tee /etc/mosquitto/conf.d/local.conf
+fi
 sudo systemctl restart mosquitto
 
 # Dossiers du projet + environnement virtuel pour Streamlit (absent des paquets apt)
@@ -23,4 +28,4 @@ python3 -m venv --system-site-packages ~/meteo/.venv
 sudo apt install -y git
 python3 -c "import numpy, sklearn, paho.mqtt.client, pandas, matplotlib; print('Bibliotheques OK')"
 echo "Adresse IP du Pi (à mettre dans secrets.h de l'ESP32) :"; hostname -I
-echo "Etape suivante : cp .env.example .env (a remplir), puis bash installer_services.sh"
+echo "Etape suivante : cp .env.example .env (a remplir), chmod 600 .env, puis bash installer_services.sh"

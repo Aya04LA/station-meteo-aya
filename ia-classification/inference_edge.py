@@ -27,11 +27,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "donnees"))
 import parametres as P  # noqa: E402
 import open_meteo  # noqa: E402
 import nettoyage  # noqa: E402
+from lecture import lire_csv, retirer_ligne_incomplete  # noqa: E402
 import entrainer_biais  # noqa: E402
 import entrainer_pluie  # noqa: E402
 
 INTERVALLE_MIN_S = 240
+AGE_MAX_MIN = 30          # au-dela, la derniere mesure ne decrit plus le temps qu'il fait
 dernier_calcul = 0.0
+
+
+ENTETE_PREVISIONS = ["Date_Heure", "Proba_pluie_3h", "dP_1h", "dP_3h", "Tendance",
+                     "API_h1", "API_h2", "API_h3", "Corrigee_h1", "Corrigee_h2", "Corrigee_h3", "Pluie_prevue"]
 
 
 def charger(chemin):
@@ -46,22 +52,23 @@ def charger(chemin):
 
 def proba_pluie(paquet):
     """Renvoie (probabilite, dP_1h, dP_3h, tendance) a partir des dernieres mesures."""
-    if not P.CSV_MESURES.exists():
+    brutes = lire_csv(P.CSV_MESURES)
+    if brutes is None:
         return None, None, None, ""
-    mesures, _ = nettoyage.nettoyer(nettoyage.charger_mesures())
-    mesures = mesures[mesures.index >= mesures.index.max() - pd.Timedelta(hours=12)]
-    h = nettoyage.horaire(mesures)
-    h = nettoyage.tendance_pression(h)
-    if len(h) == 0:
+    age = (pd.Timestamp.now(tz="UTC") - brutes["Date_Heure"].max()).total_seconds() / 60
+    if age > AGE_MAX_MIN:
+        print(f"Derniere mesure vieille de {age:.0f} min : pas de prevision de pluie")
         return None, None, None, ""
+    mesures, _ = nettoyage.nettoyer(brutes.sort_values("Date_Heure"))
+    h = nettoyage.tendance_pression(nettoyage.grille_glissante(mesures))
     derniere = h.iloc[-1]
     if paquet is None:
         return None, derniere.get("dP_1h"), derniere.get("dP_3h"), derniere.get("Tendance", "")
     X = entrainer_pluie.caracteristiques(h).iloc[[-1]]
     if X.isna().any(axis=1).iloc[0]:
-        print("Moins de 3 h de pression : pas de probabilite de pluie")
+        print("Il faut environ 6 h de mesures sans long trou : pas encore de probabilite de pluie")
         return None, derniere["dP_1h"], derniere["dP_3h"], derniere["Tendance"]
-    p = float(paquet["modele"].predict_proba(paquet["normaliseur"].transform(X[paquet["colonnes"]]))[0, 1])
+    p = float(entrainer_pluie.probabilite(paquet, X)[0])
     return p, derniere["dP_1h"], derniere["dP_3h"], derniere["Tendance"]
 
 
@@ -73,9 +80,15 @@ def temperature_corrigee(paquet):
         return brute, corrigee
     api = pd.DataFrame(lignes)
     api["Date_Heure"] = pd.to_datetime(api["Date_Heure"], utc=True)
-    api = api.set_index("Date_Heure").add_prefix("API_").iloc[1:4]   # +1, +2, +3 h
+    api = api.set_index("Date_Heure").add_prefix("API_")
+    maintenant = pd.Timestamp.now(tz="UTC").floor("1h")
     X = entrainer_biais.caracteristiques(api)
-    for h, (heure, ligne) in enumerate(X.iterrows(), start=1):
+    for h in (1, 2, 3):
+        heure = maintenant + pd.Timedelta(hours=h)
+        if heure not in X.index:                  # heure absente du cache : ne pas decaler les suivantes
+            brute[f"h{h}"] = corrigee[f"h{h}"] = None
+            continue
+        ligne = X.loc[heure]
         t_api = ligne["API_Temperature"]
         brute[f"h{h}"] = None if pd.isna(t_api) else round(float(t_api), 1)
         if paquet is not None and not ligne.isna().any():
@@ -95,7 +108,7 @@ def calculer(modeles):
     return {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "proba_pluie_3h": None if p is None else round(p, 2),
-        "pluie_prevue": None if p is None else p >= seuil,
+        "pluie_prevue": None if p is None else bool(p >= seuil),
         "dP_1h": arrondi(dp1), "dP_3h": arrondi(dp3), "tendance": tendance or None,
         "api_brute_temp_c": brute,
         "api_corrigee_temp_c": corrigee,
@@ -107,17 +120,23 @@ def calculer(modeles):
 
 
 def enregistrer(resultat):
-    nouveau = not P.CSV_PREVISIONS_PLUIE.exists()
+    chemin = P.CSV_PREVISIONS_PLUIE
+    if chemin.exists():
+        retirer_ligne_incomplete(chemin)
+        with open(chemin, encoding="utf-8") as f:
+            if f.readline().strip() != ",".join(ENTETE_PREVISIONS):      # ancien format : garde a part
+                chemin.replace(chemin.with_name(f"previsions_pluie_avant_{int(time.time())}.csv"))
+    nouveau = not chemin.exists()
     with open(P.CSV_PREVISIONS_PLUIE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if nouveau:
-            writer.writerow(["Date_Heure", "Proba_pluie_3h", "dP_1h", "dP_3h", "Tendance",
-                             "API_h1", "API_h2", "API_h3", "Corrigee_h1", "Corrigee_h2", "Corrigee_h3"])
+            writer.writerow(ENTETE_PREVISIONS)
         b, c = resultat["api_brute_temp_c"], resultat["api_corrigee_temp_c"]
         writer.writerow([resultat["ts"], resultat["proba_pluie_3h"], resultat["dP_1h"],
                          resultat["dP_3h"], resultat["tendance"],
                          b.get("h1"), b.get("h2"), b.get("h3"),
-                         c.get("h1"), c.get("h2"), c.get("h3")])
+                         c.get("h1"), c.get("h2"), c.get("h3"),
+                         None if resultat["pluie_prevue"] is None else int(resultat["pluie_prevue"])])
 
 
 def on_connect(client, userdata, flags, rc):
@@ -125,7 +144,7 @@ def on_connect(client, userdata, flags, rc):
         print("Connexion MQTT reussie")
         client.subscribe(P.TOPIC_MESURES, qos=1)
     else:
-        print("Erreur de connexion MQTT :", rc)
+        P.refus_definitif(client, rc)
 
 
 def on_message(client, userdata, message):
@@ -153,9 +172,8 @@ def main():
     client.user_data_set(modeles)
     client.on_connect = on_connect
     client.on_message = on_message
-    client.connect(P.MQTT_HOST, P.MQTT_PORT, 60)
     try:
-        client.loop_forever()
+        P.boucle_mqtt(client)
     except KeyboardInterrupt:
         print("Arret de l'inference")
         client.disconnect()

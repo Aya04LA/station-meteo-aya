@@ -9,7 +9,8 @@
 #     (la pluie est rare) ; choix du modele et du seuil de decision par
 #     validation croisee temporelle (TimeSeriesSplit, 4 plis)
 #  3. evaluation : matrice de confusion, precision, rappel, F1
-#  4. sauvegarde : modele_pluie.pkl (modele + normaliseur)
+#  4. probabilite calibree (classes ponderees = probabilites brutes trop hautes)
+#  5. sauvegarde : modele_pluie.pkl (modele + normaliseur + calibration)
 # Entraine sur le Raspberry Pi 5 (Edge AI).
 #
 # Utilisation :
@@ -29,16 +30,18 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (confusion_matrix, f1_score, precision_score, recall_score,
+from sklearn.metrics import (brier_score_loss, confusion_matrix, f1_score, precision_score, recall_score,
                              roc_auc_score)
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "serveur"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "donnees"))
 import parametres as P  # noqa: E402
+from lecture import lire_csv  # noqa: E402
 
-VERSION = "v1"
+VERSION = "v2"
 SEUIL_PLUIE_MM = 0.2
 COLONNES = ["dP_1h", "dP_3h", "dP_6h", "Pression", "Humidite", "dHR_3h",
             "Ecart_rosee", "heure_sin", "heure_cos"]
@@ -83,6 +86,35 @@ def cible_locale(df):
     return y
 
 
+def logit(p):
+    p = np.clip(np.asarray(p, dtype=float), 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def calibrer(brutes, vrais):
+    """Methode de Platt : (a, b) tels que sigmoide(a * logit(p) + b) soit une vraie frequence.
+    A apprendre sur des predictions de validation, jamais sur les donnees d'apprentissage."""
+    m = LogisticRegression(max_iter=1000).fit(logit(brutes).reshape(-1, 1), vrais)
+    a, b = float(m.coef_[0, 0]), float(m.intercept_[0])
+    return (a, b) if a > 0 else (1.0, 0.0)       # l'ordre des predictions ne doit pas s'inverser
+
+
+def appliquer_calibration(brutes, calibration):
+    a, b = calibration
+    return 1 / (1 + np.exp(-(a * logit(brutes) + b)))
+
+
+def probabilite(paquet, X):
+    """Probabilite de pluie calibree, a comparer a paquet["seuil"]."""
+    brutes = paquet["modele"].predict_proba(paquet["normaliseur"].transform(X[paquet["colonnes"]]))[:, 1]
+    return appliquer_calibration(brutes, paquet.get("calibration", (1.0, 0.0)))
+
+
+def persistance(df):
+    """Reference : il va pleuvoir s'il a plu (>= 0,2 mm) dans les 3 dernieres heures."""
+    return (df["Precipitation"].rolling(3, min_periods=1).sum() >= SEUIL_PLUIE_MM).astype(int)
+
+
 def evaluer(y_vrai, y_predit, proba=None):
     tn, fp, fn, tp = confusion_matrix(y_vrai, y_predit, labels=[0, 1]).ravel()
     resultat = {
@@ -109,15 +141,17 @@ def afficher(titre, resultats):
 
 def entrainer(evaluer_local=False):
     P.creer_dossiers()
-    historique = pd.read_csv(P.CSV_HISTORIQUE)
-    historique["Date_Heure"] = pd.to_datetime(historique["Date_Heure"], utc=True)
+    historique = lire_csv(P.CSV_HISTORIQUE)
+    if historique is None:
+        raise SystemExit("Lancer d'abord telecharger_historique.py")
     historique = historique.set_index("Date_Heure").sort_index()
 
     X = caracteristiques(historique)
     y = cible_historique(historique)
     valide = X.notna().all(axis=1) & y.notna()
     X, y = X[valide], y[valide].astype(int)
-    print(f"{len(X)} heures, pluie dans les 3 h suivantes : {100 * y.mean():.1f} % des cas")
+    il_a_plu = persistance(historique)[valide]
+    print(f"{len(X)} heures, pluie dans les 3 h suivantes (pas : pluie en ce moment) : {100 * y.mean():.1f} % des cas")
 
     # Decoupage chronologique : 85 % pour apprendre et choisir, 15 % (le plus recent) pour le test
     i_test = int(0.85 * len(X))
@@ -133,7 +167,7 @@ def entrainer(evaluer_local=False):
     }
 
     # Validation croisee temporelle : chaque pli apprend sur le passe et predit la suite
-    validation, seuils = {}, {}
+    validation, seuils, calibrations = {}, {}, {}
     for nom, fabrique in candidats.items():
         vrais, probas = [], []
         for i_app, i_val in TimeSeriesSplit(n_splits=4).split(Xa):
@@ -144,21 +178,34 @@ def entrainer(evaluer_local=False):
         f1 = {s_: f1_score(vrais, (probas >= s_).astype(int), zero_division=0) for s_ in SEUILS}
         seuils[nom] = float(max(f1, key=f1.get))
         validation[nom] = evaluer(vrais, (probas >= seuils[nom]).astype(int), probas)
-        validation[nom]["seuil"] = seuils[nom]
+        calibrations[nom] = calibrer(probas, vrais)
+        seuils[nom] = float(appliquer_calibration([seuils[nom]], calibrations[nom])[0])
+        validation[nom]["seuil"] = round(seuils[nom], 3)
     afficher("VALIDATION CROISEE TEMPORELLE (seuil optimise sur F1)", validation)
 
     meilleur = max(candidats, key=lambda nom: validation[nom]["F1"])
     seuil = seuils[meilleur]
     pipeline = candidats[meilleur]().fit(Xa, ya)
     normaliseur, modele = pipeline[0], pipeline[-1]
-    proba_test = pipeline.predict_proba(Xt)[:, 1]
+    paquet = {"version": VERSION, "nom": meilleur, "modele": modele, "normaliseur": normaliseur,
+              "colonnes": COLONNES, "calibration": calibrations[meilleur], "seuil": seuil,
+              "date_entrainement": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    proba_test = probabilite(paquet, Xt)
     test = {
         "toujours_sec": evaluer(yt.to_numpy(), np.zeros(len(yt), dtype=int)),
+        "toujours_pluie": evaluer(yt.to_numpy(), np.ones(len(yt), dtype=int)),
+        "persistance_3h": evaluer(yt.to_numpy(), il_a_plu.iloc[i_test:].to_numpy()),
         "tendance_baisse_1hPa": evaluer(yt.to_numpy(), (Xt["dP_3h"] <= -1.0).astype(int).to_numpy()),
         meilleur: evaluer(yt.to_numpy(), (proba_test >= seuil).astype(int), proba_test),
     }
     afficher(f"TEST {Xt.index[0]:%Y-%m-%d} -> {Xt.index[-1]:%Y-%m-%d}, modele {meilleur}, "
-             f"seuil {seuil}", test)
+             f"seuil {seuil:.2f}", test)
+    # Score de Brier (0 = parfait) : la probabilite affichee vaut-elle mieux que la frequence moyenne ?
+    brier = {"modele_calibre": brier_score_loss(yt, proba_test),
+             "modele_non_calibre": brier_score_loss(yt, pipeline.predict_proba(Xt)[:, 1]),
+             "frequence_moyenne": brier_score_loss(yt, np.full(len(yt), ya.mean()))}
+    brier = {k: round(float(v), 4) for k, v in brier.items()}
+    print("Score de Brier (plus petit = mieux) :", brier)
 
     importance = None
     if hasattr(modele, "feature_importances_"):
@@ -170,9 +217,13 @@ def entrainer(evaluer_local=False):
     rapport = {
         "version": VERSION,
         "modele": meilleur,
-        "date_entrainement": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "date_entrainement": paquet["date_entrainement"],
+        "periode": [f"{X.index[0]:%Y-%m-%d}", f"{X.index[-1]:%Y-%m-%d}"],
+        "periode_test": [f"{Xt.index[0]:%Y-%m-%d}", f"{Xt.index[-1]:%Y-%m-%d}"],
         "proportion_pluie": round(float(y.mean()), 3),
-        "seuil": seuil,
+        "seuil": round(seuil, 3),
+        "calibration": [round(v, 4) for v in calibrations[meilleur]],
+        "brier_test": brier,
         "taille": {"apprentissage": len(Xa), "test": len(Xt)},
         "validation": validation,
         "test": test,
@@ -184,16 +235,13 @@ def entrainer(evaluer_local=False):
         Xl, yl = caracteristiques(locales), cible_locale(locales)
         ok = Xl.notna().all(axis=1) & yl.notna()
         if ok.sum() >= 24:
-            proba_l = modele.predict_proba(normaliseur.transform(Xl[ok]))[:, 1]
+            proba_l = probabilite(paquet, Xl[ok])
             rapport["local"] = evaluer(yl[ok].astype(int).to_numpy(),
                                        (proba_l >= seuil).astype(int), proba_l)
             afficher(f"MESURES LOCALES ({int(ok.sum())} heures)", {meilleur: rapport["local"]})
         else:
             print("Pas assez d'heures locales completes pour l'evaluation (24 au minimum)")
 
-    paquet = {"version": VERSION, "nom": meilleur, "modele": modele,
-              "normaliseur": normaliseur, "colonnes": COLONNES, "seuil": seuil,
-              "date_entrainement": rapport["date_entrainement"]}
     with open(P.MODELE_PLUIE, "wb") as f:
         pickle.dump(paquet, f)
     P.METRIQUES_PLUIE.write_text(json.dumps(rapport, indent=2, ensure_ascii=False), encoding="utf-8")

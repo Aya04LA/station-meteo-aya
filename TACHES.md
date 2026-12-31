@@ -4,7 +4,7 @@
 
 Les cases se cochent directement sur GitHub. Chaque bloc peut aussi devenir une *Issue* (titre = ligne en gras).
 
-> **État au 26/12/2026 :** tout le code de ce volet est écrit et testé sur PC (voir « État du projet » dans le README). Les cases restent à cocher après les essais sur le vrai matériel.
+> **État au 31/12/2026 :** tout le code de ce volet est écrit et testé sur PC (`pytest`), et le PCB v2 est prêt à commander (voir « État du projet » dans le README). Les cases restent à cocher après les essais sur le vrai matériel.
 
 ## B1. PCB : schéma et routage : 8 h (J2 → J3)
 - [ ] **Schéma** KiCad/EasyEDA : ESP32 DevKit V1 sur connecteurs femelles, DHT22 (pull-up 10 kΩ), BMP280 I²C, pont LDR 10 kΩ, LM393 de pluie commandé par GPIO32, pont batterie 100k/100k, buzzer, LED 220 Ω (3 h)

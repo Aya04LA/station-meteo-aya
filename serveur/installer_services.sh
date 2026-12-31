@@ -10,6 +10,8 @@
 # ==================================================
 set -e
 AYA="$(cd "$(dirname "$0")/.." && pwd)"
+# Le .env contient les mots de passe MQTT : lisible par son proprietaire seulement
+if [ -f "$AYA/serveur/.env" ]; then chmod 600 "$AYA/serveur/.env"; fi
 KAOUTAR="$HOME/meteo/station-meteo-kaoutar"
 VENV="$HOME/meteo/.venv"
 
@@ -26,6 +28,8 @@ WorkingDirectory=$3
 ExecStart=$4
 Restart=on-failure
 RestartSec=10
+# 78 = mot de passe MQTT refuse : reessayer ne sert a rien, le service apparait dans "systemctl --failed"
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target
@@ -51,9 +55,13 @@ creer_service meteo-dashboard "tableau de bord Streamlit" "$AYA/dashboard" \
 SERVICES="$SERVICES meteo-dashboard"
 
 # Sauvegarde quotidienne du CSV a 2 h du matin (crontab de l'utilisateur)
-( crontab -l 2>/dev/null | grep -v sauvegarde_csv.sh ; echo "0 2 * * * bash $AYA/serveur/sauvegarde_csv.sh" ) | crontab -
+# "|| true" : grep renvoie une erreur s'il ne reste aucune ligne, et "set -e" ecrivait alors une crontab vide
+{ crontab -l 2>/dev/null | grep -v sauvegarde_csv.sh || true
+  echo "0 2 * * * bash \"$AYA/serveur/sauvegarde_csv.sh\""; } | crontab -
 
 sudo systemctl daemon-reload
+# shellcheck disable=SC2086   # une liste de noms separes par des espaces, volontairement sans guillemets
 sudo systemctl enable --now $SERVICES
+# shellcheck disable=SC2086
 systemctl --no-pager --lines=0 status $SERVICES || true
 echo "Tableau de bord : http://$(hostname -I | awk '{print $1}'):8501"

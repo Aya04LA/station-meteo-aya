@@ -13,10 +13,16 @@
 import argparse
 import csv
 import json
+import sys
 import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import parametres as P
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "donnees"))
+from lecture import retirer_ligne_incomplete  # noqa: E402
 
 # Bornes physiques : une valeur en dehors est remplacee par une case vide
 BORNES = {
@@ -29,16 +35,24 @@ BORNES = {
     "rssi_dbm": (-120, 0),
 }
 CHAMPS_OBLIGATOIRES = ["station_id", "seq", "pluie"]
+SEQ_MAX = 2 ** 32 - 1
+AVANCE_MAX = timedelta(minutes=5)      # une mesure ne vient pas du futur : horloge de l'ESP32 fausse
+RETARD_MAX = timedelta(days=1)
+DOUBLON_SANS_TS_S = 50                 # sans horodatage, meme seq dans ce delai = doublon (periode mini : 60 s)
+NB_RECUS = 500
 
 fichier = None
 writer = None
-derniers_seq = {}
+recus = OrderedDict()                  # (seq, ts) deja enregistres -> instant de reception
 
 
 def ouvrir_csv():
     """Ouvre mesures.csv en ajout ; ecrit l'en-tete si le fichier est nouveau."""
     global fichier, writer
     P.creer_dossiers()
+    morceau = retirer_ligne_incomplete(P.CSV_MESURES)
+    if morceau:
+        print("Derniere ligne incomplete (coupure ?), retiree :", morceau[:200])
     nouveau = not P.CSV_MESURES.exists() or P.CSV_MESURES.stat().st_size == 0
     fichier = open(P.CSV_MESURES, "a", newline="", encoding="utf-8")
     writer = csv.writer(fichier)
@@ -62,18 +76,38 @@ def nombre(mesure, cle, alertes):
     return v
 
 
+def entier(v, mini, maxi):
+    return isinstance(v, int) and not isinstance(v, bool) and mini <= v <= maxi
+
+
 def horodatage(mesure):
-    """ts de l'ESP32 s'il est plausible (+/- 1 jour), sinon heure de reception."""
+    """(date UTC, vrai si elle vient de l'ESP32). Sinon : heure de reception.
+    ts est garde s'il a moins de 1 jour de retard et moins de 5 min d'avance."""
     maintenant = datetime.now(timezone.utc)
     ts = mesure.get("ts")
     if isinstance(ts, str):
         try:
             t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            if abs(t - maintenant) < timedelta(days=1):
-                return t.strftime("%Y-%m-%dT%H:%M:%SZ")
-        except ValueError:
+            t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+            if -RETARD_MAX < t - maintenant < AVANCE_MAX:
+                return t.strftime("%Y-%m-%dT%H:%M:%SZ"), True
+        except (ValueError, OverflowError):
             pass
-    return maintenant.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return maintenant.strftime("%Y-%m-%dT%H:%M:%SZ"), False
+
+
+def deja_recu(seq, date, date_esp32):
+    """QoS 1 : un message peut arriver deux fois, meme en retard. Le seq seul ne suffit pas :
+    il repart a zero quand l'ESP32 redemarre, et une vraie mesure serait perdue."""
+    cle = (seq, date if date_esp32 else None)
+    vu = recus.get(cle)
+    if vu is not None and (date_esp32 or time.monotonic() - vu < DOUBLON_SANS_TS_S):
+        return True
+    recus[cle] = time.monotonic()
+    recus.move_to_end(cle)
+    while len(recus) > NB_RECUS:
+        recus.popitem(last=False)
+    return False
 
 
 def valider(mesure):
@@ -83,29 +117,36 @@ def valider(mesure):
     manquants = [c for c in CHAMPS_OBLIGATOIRES if c not in mesure]
     if manquants:
         return None, [f"champs manquants : {manquants}"]
-    if not isinstance(mesure["seq"], int) or not isinstance(mesure["pluie"], bool):
-        return None, ["seq doit etre un entier et pluie un booleen"]
-
-    # QoS 1 : un message peut arriver deux fois ; on ignore le doublon
-    station = mesure["station_id"]
-    if derniers_seq.get(station) == mesure["seq"]:
+    if mesure["station_id"] != P.STATION_ID:
+        return None, [f"station inconnue : {str(mesure['station_id'])[:40]}"]
+    if not entier(mesure["seq"], 0, SEQ_MAX):
+        return None, ["seq doit etre un entier positif"]
+    date, date_esp32 = horodatage(mesure)
+    if deja_recu(mesure["seq"], date, date_esp32):
         return None, [f"doublon seq={mesure['seq']}"]
 
     alertes = []
+    if mesure.get("ts") is not None and not date_esp32:
+        alertes.append(f"ts={str(mesure['ts'])[:40]} invalide ou trop decale : heure de reception utilisee")
+    pluie = mesure["pluie"]
+    if not isinstance(pluie, bool):        # contrat section 3 : null ou invalide = case vide
+        if pluie is not None:
+            alertes.append("pluie n'est pas un booleen")
+        pluie = None
+    brut = mesure.get("pluie_brut")
     ligne = [
-        horodatage(mesure),
+        date,
         mesure["seq"],
         nombre(mesure, "temp_c", alertes),
         nombre(mesure, "hum_pct", alertes),
         nombre(mesure, "press_hpa", alertes),
         nombre(mesure, "temp_bmp_c", alertes),
         nombre(mesure, "lum_pct", alertes),
-        mesure.get("pluie_brut") if isinstance(mesure.get("pluie_brut"), int) else None,
-        1 if mesure["pluie"] else 0,
+        brut if entier(brut, 0, 4095) else None,
+        None if pluie is None else int(pluie),
         nombre(mesure, "batt_v", alertes),
         nombre(mesure, "rssi_dbm", alertes),
     ]
-    derniers_seq[station] = mesure["seq"]
     return ligne, alertes
 
 
@@ -119,43 +160,69 @@ def on_connect(client, userdata, flags, rc):
         client.subscribe([(P.TOPIC_MESURES, 1), (P.TOPIC_ETAT, 1), (P.TOPIC_ALERTE, 1)])
         print("Abonnement :", P.TOPIC_MESURES, P.TOPIC_ETAT, P.TOPIC_ALERTE)
     else:
-        print("Erreur de connexion MQTT :", rc)
+        P.refus_definitif(client, rc)
+
+
+def enregistrer(ligne):
+    """Ajoute une ligne. Carte SD pleine ou retiree : on le dit et on reessaie a la mesure suivante."""
+    global fichier
+    try:
+        if fichier is None:
+            ouvrir_csv()
+        writer.writerow(["" if v is None else v for v in ligne])
+        fichier.flush()                   # enregistrement immediat sur la carte SD
+        return True
+    except OSError as erreur:
+        print("MESURE PERDUE, ecriture impossible :", erreur)
+        try:
+            fichier.close()
+        except (OSError, AttributeError):
+            pass
+        fichier = None
+        return False
 
 
 def on_message(client, userdata, message):
     texte = message.payload.decode("utf-8", errors="replace")
     if message.topic != P.TOPIC_MESURES:
-        print(f"{message.topic} : {texte}")
+        print(f"{message.topic} : {texte[:200]}")
         return
     if message.retain:
         return
     try:
         mesure = json.loads(texte)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):      # JSON invalide, nombre geant, imbrication excessive
         print("JSON invalide ignore :", texte[:120])
         return
     ligne, alertes = valider(mesure)
     if ligne is None:
         print("Message rejete :", "; ".join(alertes))
         return
-    writer.writerow(["" if v is None else v for v in ligne])
-    fichier.flush()                       # enregistrement immediat sur la carte SD
-    print("Donnees enregistrees :", ligne)
+    if enregistrer(ligne):
+        print("Donnees enregistrees :", ligne)
     if alertes:
         print("  attention :", "; ".join(alertes))
 
 
 def publier_config(periode_s, seuil_pluie):
+    if not 60 <= periode_s <= 3600 or not 0 < seuil_pluie < 1:
+        raise SystemExit("PERIODE_S doit etre entre 60 et 3600, SEUIL_PLUIE entre 0 et 1")
     client = P.creer_client_mqtt("rpi-config")
+    client.on_connect = lambda c, u, f, rc: rc and P.refus_definitif(c, rc)
     client.connect(P.MQTT_HOST, P.MQTT_PORT, 60)
     client.loop_start()
     info = client.publish(P.TOPIC_CONFIG,
                           json.dumps({"periode_s": periode_s, "seuil_pluie": seuil_pluie}),
                           qos=1, retain=True)
-    info.wait_for_publish()
-    time.sleep(0.5)
-    client.loop_stop()
+    try:
+        info.wait_for_publish(10)
+        publie = info.is_published()
+    except (ValueError, RuntimeError):         # connexion refusee pendant l'attente
+        publie = False
     client.disconnect()
+    client.loop_stop()
+    if not publie:
+        raise SystemExit("Configuration NON publiee : broker injoignable ou acces refuse (voir serveur/.env)")
     print(f"Configuration publiee sur {P.TOPIC_CONFIG}")
 
 
@@ -173,13 +240,13 @@ def main():
     client = P.creer_client_mqtt("rpi-collecte")
     client.on_connect = on_connect
     client.on_message = on_message
-    client.connect(P.MQTT_HOST, P.MQTT_PORT, 60)
     try:
-        client.loop_forever()
+        P.boucle_mqtt(client)
     except KeyboardInterrupt:
         print("Arret de la collecte")
     finally:
-        fichier.close()
+        if fichier is not None:
+            fichier.close()
         client.disconnect()
 
 

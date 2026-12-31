@@ -1,0 +1,40 @@
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: versions recentes
+            python: "3.13"
+            fixes: ""
+          - nom: versions du Raspberry Pi OS Bookworm
+            python: "3.11"
+            fixes: numpy==1.24.2 pandas==1.5.3 scikit-learn==1.2.1 paho-mqtt==1.6.1 requests==2.28.1
+    name: tests (${{ matrix.nom }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: sudo apt-get update && sudo apt-get install -y mosquitto mosquitto-clients
+      - run: pip install -r requirements-dev.txt ${{ matrix.fixes }}
+      - run: pytest -q -rs
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: find serveur -name '*.sh' -print0 | xargs -0 shellcheck
+      - name: relire les Gerber a commander
+        run: pip install --break-system-packages shapely && python3 pcb/generateur/verifier_gerbers.py pcb/fabrication
