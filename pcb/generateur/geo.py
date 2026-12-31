@@ -63,7 +63,8 @@ def plan_masse(obj):
             r = d / 2 + C.CLEAR + 0.4
             rayons = [LineString([(x - r, y), (x + r, y)]).buffer(0.25, 8), LineString([(x, y - r), (x, y + r)]).buffer(0.25, 8)]
             thermo.append(unary_union([pg] + rayons).intersection(contour))
-    plan = unary_union([plan] + thermo)
+    # les rayons sont coupes a leur tour : sans cela, ils touchent la broche voisine (pas de 2,5 mm) = court-circuit
+    plan = unary_union([plan] + thermo).difference(unary_union(autres))
     # retire les ilots qui ne touchent aucune pastille GND (cuivre mort)
     pads_gnd = [pad_geo(x, y, f, d) for c in C.COMPOSANTS for (_, x, y, f, d, _, n) in c["pads"] if n == C.PLAN_NET]
     morceaux = list(plan.geoms) if plan.geom_type == "MultiPolygon" else [plan]
@@ -100,6 +101,9 @@ def drc(verbose=True):
             erreurs.append(f"anneau de via trop fin ({x},{y})")
     # 4. plan de masse
     plan, ilots_morts, _ = plan_masse(obj)
+    for couche, n, g, e in obj:
+        if couche == "B.Cu" and n != C.PLAN_NET and plan.distance(g) < C.CLEAR - 1e-3:
+            erreurs.append(f"[B.Cu] plan GND a {plan.distance(g):.3f} mm < {C.CLEAR} : {e}")
     nb_plan = 1 if plan.geom_type == "Polygon" else len(plan.geoms)
     # 5. continuite de chaque net (les pastilles traversantes et les vias relient les 2 couches)
     nets = sorted({n for _, n, _, _ in obj if not n.startswith("(libre")})
@@ -153,9 +157,10 @@ def drc(verbose=True):
     # distance minimale atteinte, pour le rapport
     dmin = min(g1.distance(g2) for couche in ("F.Cu", "B.Cu")
                for (c1, n1, g1, _), (c2, n2, g2, _) in itertools.combinations([o for o in obj if o[0] == couche], 2) if n1 != n2)
+    dplan = min(plan.distance(g) for couche, n, g, _ in obj if couche == "B.Cu" and n != C.PLAN_NET)
     if verbose:
         print(f"{len(obj)} objets cuivre, {len(nets)} nets, plan de masse en {nb_plan} morceau(x), "
-              f"{ilots_morts} ilot(s) mort(s) retire(s), isolement minimal {dmin:.3f} mm")
+              f"{ilots_morts} ilot(s) mort(s) retire(s), isolement minimal {dmin:.3f} mm entre pistes, {dplan:.3f} mm avec le plan")
         print("\n".join(erreurs) if erreurs else "DRC : aucune erreur")
     return erreurs, plan
 

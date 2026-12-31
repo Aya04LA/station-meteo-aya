@@ -13,7 +13,6 @@ import geo
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
 GDIR = os.path.join(OUT, "fabrication")
-os.makedirs(GDIR, exist_ok=True)
 POLICE = FontProperties(family="DejaVu Sans", weight="bold")
 
 
@@ -48,8 +47,10 @@ def serigraphie():
             cx, cy = c["centre"]
             g.append(Point(cx, cy).buffer(c["diam"] / 2, 48).exterior.buffer(t / 2, 8))
         elif ref == "U1":
-            for xr in (C.XL, C.XR):                       # deux barrettes femelles
-                rect(xr - 1.27, C.Y0 - 1.27, xr + 1.27, C.Y0 + 14 * C.P + 1.27)
+            for xa, xb in ((C.XL, C.XL), (C.XR2, C.XR)):   # barrettes femelles (2 rangees possibles a droite)
+                rect(xa - 1.27, C.Y0 - 1.27, xb + 1.27, C.Y0 + 14 * C.P + 1.27)
+            g.append(texte("22,9", C.XR2, 7.2, 0.8, 90))
+            g.append(texte("25,4", C.XR, 7.2, 0.8, 90))
         else:
             rect(*c["corps"])
     # contour du module ESP32 (en pointilles) et zone d'antenne
@@ -82,7 +83,7 @@ def serigraphie():
     g.append(texte("K", 3.4, 66.0, 0.9))                  # cathode LED
     g.append(texte("STATION METEO", 55.2, 26.0, 1.5, 90))
     g.append(texte("ISMAGI - CI3 IA", 57.5, 26.0, 1.0, 90))
-    g.append(texte("Aya & Kaoutar  v1  2026", 55.2, 60.0, 1.0, 90))
+    g.append(texte("Aya & Kaoutar  v2  2026", 55.2, 60.0, 1.0, 90))
     sil = unary_union(g)
     # pas d'encre sur les pastilles
     ouv = [geo.pad_geo(x, y, f, d + 0.1).buffer(0.15) for c in C.COMPOSANTS for (_, x, y, f, d, _, _) in c["pads"]]
@@ -152,6 +153,7 @@ def pads_tous():
 
 
 def generer():
+    os.makedirs(GDIR, exist_ok=True)
     obj = geo.objets()
     err, plan = geo.drc(verbose=True)
     if err:
@@ -217,9 +219,14 @@ def generer():
     z = os.path.join(GDIR, "station_meteo_gerbers.zip")
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(x for x in os.listdir(GDIR) if not x.endswith(".zip")):
-            zf.write(os.path.join(GDIR, f), f)
+            info = zipfile.ZipInfo(f, (2026, 12, 31, 0, 0, 0))      # date fixe : zip identique a chaque generation
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, open(os.path.join(GDIR, f), "rb").read())
     print("fichiers :", sorted(os.listdir(GDIR)))
     print("zip :", z, os.path.getsize(z), "octets")
+    import verifier_gerbers
+    if verifier_gerbers.verifier(GDIR):
+        sys.exit("Les Gerber ecrits ne correspondent pas a la carte : NE PAS COMMANDER")
     print("percages :", {k: len(v) for k, v in pth.items()}, "+", len(C.TROUS), "trous de fixation")
     return plan, sil
 

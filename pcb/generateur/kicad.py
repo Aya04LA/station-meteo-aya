@@ -1,4 +1,5 @@
 """Ecrit station_meteo.kicad_pcb (format KiCad 8) et un .kicad_pro avec les regles de conception."""
+import itertools
 import json
 import math
 import os
@@ -28,8 +29,12 @@ for r in ("R1", "R2", "R4", "R5"):
     LIB[r] = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
 
 
+_compteur = itertools.count()
+
+
 def u():
-    return str(uuid.uuid4())
+    """identifiants stables : relancer le script sans rien changer redonne le meme fichier"""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"station-meteo-aya/pcb/{next(_compteur)}"))
 
 
 def q(s):
@@ -85,8 +90,8 @@ def empreinte(c):
         b = local(x1 - ox, y1 - oy, th)
         L.append(f'\t\t(fp_rect (start {n(a[0])} {n(a[1])}) (end {n(b[0])} {n(b[1])}) '
                  f'(stroke (width 0.12) (type solid)) (fill none) (layer "F.SilkS") (uuid {q(u())}))')
-    a = local(x0 - 0.3 - ox, y0 - 0.3 - oy, th)
-    b = local(x1 + 0.3 - ox, y1 + 0.3 - oy, th)
+    a = local(x0 - 0.15 - ox, y0 - 0.15 - oy, th)
+    b = local(x1 + 0.15 - ox, y1 + 0.15 - oy, th)
     L.append(f'\t\t(fp_rect (start {n(a[0])} {n(a[1])}) (end {n(b[0])} {n(b[1])}) '
              f'(stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd") (uuid {q(u())}))')
     for num, x, y, forme, d, perc, net in c["pads"]:
@@ -126,7 +131,7 @@ def interdit(pts, nom):
 def generer():
     L = ['(kicad_pcb (version 20240108) (generator "station_meteo_pcbgen") (generator_version "8.0")',
          "\t(general (thickness 1.6) (legacy_teardrops no))", '\t(paper "A4")',
-         '\t(title_block (title "Station meteo ISMAGI - carte ESP32") (date "2026-12-27") (rev "1") '
+         '\t(title_block (title "Station meteo ISMAGI - carte ESP32") (date "2026-12-31") (rev "2") '
          '(company "ISMAGI CI3 IA") (comment 1 "Aya & Kaoutar - Sujet 15"))',
          "\t(layers", '\t\t(0 "F.Cu" signal)', '\t\t(31 "B.Cu" signal)', '\t\t(32 "B.Adhes" user "B.Adhesive")',
          '\t\t(33 "F.Adhes" user "F.Adhesive")', '\t\t(34 "B.Paste" user)', '\t\t(35 "F.Paste" user)',
@@ -154,7 +159,7 @@ def generer():
                  f'(stroke (width 0.1) (type default)) (layer "Edge.Cuts") (uuid {q(u())}))')
     # textes de serigraphie de la carte
     for t, x, y, h, rot in [("STATION METEO", 55.2, 26.0, 1.5, 90), ("ISMAGI - CI3 IA", 57.5, 26.0, 1.0, 90),
-                            ("Aya & Kaoutar  v1  2026", 55.2, 60.0, 1.0, 90)]:
+                            ("Aya & Kaoutar  v2  2026", 55.2, 60.0, 1.0, 90)]:
         L.append(f'\t(gr_text {q(t)} (at {n(x)} {n(y)} {rot}) (layer "F.SilkS") (uuid {q(u())}) '
                  f'(effects (font (size {n(h)} {n(h)}) (thickness {n(h * 0.16)}) bold)))')
     # pistes et vias
@@ -205,7 +210,7 @@ def generer():
                                          "diff_pair_gap": 0.25, "diff_pair_via_gap": 0.25, "diff_pair_width": 0.2,
                                          "microvia_diameter": 0.3, "microvia_drill": 0.1, "priority": 2147483647}],
                             "meta": {"version": 3}}}
-    json.dump(pro, open(os.path.join(KDIR, "station_meteo.kicad_pro"), "w"), indent=2)
+    json.dump(pro, open(os.path.join(KDIR, "station_meteo.kicad_pro"), "w", newline="\n"), indent=2)
     print("kicad_pcb :", len(L), "lignes,", len(NETS) - 1, "nets,", len(C.COMPOSANTS), "composants,",
           sum(len(p[3]) - 1 for p in C.PISTES), "segments,", len(C.VIAS), "via(s)")
 

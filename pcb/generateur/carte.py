@@ -12,6 +12,7 @@ ANTENNE = (15.0, 0.0, 45.0, 6.0)   # zone sans cuivre sous l'antenne de l'ESP32,
 
 P = 2.54
 XL, XR, Y0 = 17.3, 42.7, 10.0
+XR2 = 40.16          # 2e rangee droite : les ESP32 30 broches existent en 25,4 mm (XR) et en 22,86 mm (XR2)
 GAUCHE = ["EN", "VP", "VN", "D34", "D35", "D32", "D33", "D25", "D26", "D27", "D14", "D12", "D13", "GND", "VIN"]
 DROITE = ["D23", "D22", "TX0", "RX0", "D21", "D19", "D18", "D5", "TX2", "RX2", "D4", "D2", "D15", "GND", "3V3"]
 NET_ESP = {"D34": "LDR", "D35": "PLUIE_AO", "D32": "PLUIE_VCC", "D33": "VBAT_MES", "D25": "BUZZER",
@@ -36,6 +37,9 @@ for i, nom in enumerate(GAUCHE):
     pads.append((str(i + 1), XL, yb(GAUCHE, nom), "rect" if i == 0 else "circle", 1.7, 1.0, NET_ESP.get(nom, "")))
 for i, nom in enumerate(DROITE):
     pads.append((str(16 + i), XR, yb(DROITE, nom), "rect" if i == 0 else "circle", 1.7, 1.0, NET_ESP.get(nom, "")))
+# memes broches, memes numeros : on soude la barrette droite dans la rangee qui correspond a la carte
+for i, nom in enumerate(DROITE):
+    pads.append((str(16 + i), XR2, yb(DROITE, nom), "rect" if i == 0 else "circle", 1.7, 1.0, NET_ESP.get(nom, "")))
 comp("U1", "ESP32 DevKit V1 30 broches", "esp32", pads, (15.85, -5.0, 44.15, 49.0), 22.0)
 
 
@@ -55,7 +59,8 @@ jst("J4", ligne(9.25, 4), 75.0, ["PLUIE_VCC", "GND", "PLUIE_AO", "PLUIE_DO"], ["
 jst("J5", ligne(22.45, 2), 75.0, ["+3V3", "LDR"], ["3V3", "LDR"], "LDR")
 jst("J2", ligne(31.05, 4, inverse=True), 75.0, ["+3V3", "GND", "SDA", "SCL"], ["3V3", "GND", "SDA", "SCL"], "BMP280")
 jst("J3", ligne(44.65, 3), 75.0, ["+3V3", "DHT_DATA", "GND"], ["3V3", "DAT", "GND"], "DHT22")
-jst("J6", ligne(12.6, 2, inverse=True), 66.0, ["VBAT", "GND"], ["VBAT", "GND"], "batterie (mesure)")
+# J6 et J1 voisins : meme sens (+ a gauche), pour qu'une inversion des 2 fiches ne mette jamais la polarite a l'envers
+jst("J6", ligne(12.6, 2), 66.0, ["VBAT", "GND"], ["VBAT", "GND"], "batterie (mesure)")
 jst("J1", ligne(20.3, 2), 66.0, ["VIN", "GND"], ["VIN", "GND"], "alimentation 5 V")
 
 
@@ -109,7 +114,7 @@ piste("BUZZER", [(XL, y_g("D25")), (6.6, y_g("D25")), (6.6, 53.0)])
 piste("LED", [(XL, y_g("D26")), (8.2, y_g("D26")), (8.2, 41.5)])
 piste("LED_A", [(8.2, 49.12), (8.2, 66.0)])
 piste("PLUIE_DO", [(XL, y_g("D27")), (9.8, y_g("D27")), (9.8, 69.9), (16.75, 69.9), (16.75, 75.0)])
-piste("VBAT", [(15.16, 35.5), (15.16, 65.0), (15.1, 66.0)], 0.5)
+piste("VBAT", [(15.16, 35.5), (15.16, 61.5), (12.6, 64.06), (12.6, 66.0)], 0.5)
 piste("VIN", [(XL, y_g("VIN")), (XL, 57.0), (20.3, 60.0), (20.3, 66.0)], PUI)
 piste("LDR", [(XL, y_g("D34")), (24.95, y_g("D34")), (24.95, 75.0)])
 piste("LDR", [(24.95, 62.0), (27.0, 62.0)])
@@ -121,5 +126,7 @@ piste("DHT_DATA", [(47.15, 38.0), (50.5, 38.0)])
 piste("+3V3", [(XR, y_d("3V3")), (44.65, y_d("3V3") + 1.95), (44.65, 78.0), (22.45, 78.0), (22.45, 75.0)], PUI)
 piste("+3V3", [(38.55, 78.0), (38.55, 75.0)], PUI)
 piste("+3V3", [(XR, y_d("3V3")), (50.5, 45.62)], 0.6, "B.Cu")      # vers R1, passe sous DHT_DATA
+piste("DHT_DATA", [(XR2, y_d("D4")), (XR, y_d("D4"))])
+piste("+3V3", [(XR2, y_d("3V3")), (XR, y_d("3V3"))], PUI)
 
 PLAN_NET = "GND"
