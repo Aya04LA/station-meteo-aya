@@ -84,3 +84,7 @@ Les tests de la chaîne complète demandent `mosquitto` et `mosquitto-clients` (
 | Inférence Edge AI | ✅ testée de bout en bout (broker MQTT + faux ESP32) |
 | Dashboard Streamlit | ✅ testé (pages Temps réel et Prévisions IA) |
 | Rapport | 📝 brouillon : [rapport/rapport_aya.md](rapport/rapport_aya.md) |
+
+## Licence
+
+[MIT](LICENSE) pour ma partie du projet (PCB, serveur, données, IA, dashboard, démonstration, tests, rapport). Les fichiers communs écrits avec Kaoutar (`GUIDE_MONTAGE.md`, `CONTRAT_INTERFACE.md`, `docs/montage/`) ne sont pas couverts par cette licence.
